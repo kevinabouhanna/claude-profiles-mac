@@ -248,6 +248,10 @@ struct SettingsAccountRow: View {
     var body: some View {
         LabeledContent {
             HStack(spacing: 10) {
+                if account.needsSignIn {
+                    Button("Sign In…") { SignInWindow.show(for: account) }
+                        .help("Sign \(account.email ?? account.displayName) in again, in a private window")
+                }
                 if isActive {
                     Text("Active").foregroundStyle(.green).font(.callout.weight(.medium))
                 } else {

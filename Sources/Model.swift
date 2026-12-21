@@ -62,7 +62,7 @@ struct Account: Decodable, Identifiable {
         case "token_expired":
             return "Claude's sign-in token is renewed every few hours and is being renewed now. This clears on its own."
         case "relogin_required":
-            return "This account needs to sign in again: run claude in Terminal, then /login."
+            return "This account needs to sign in again."
         case "keychain_unavailable":
             return "Can't read the Keychain right now. This clears once the Mac is unlocked."
         case "foreign_credential":
