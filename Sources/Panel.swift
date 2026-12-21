@@ -431,18 +431,21 @@ struct PanelView: View {
             let age = account.fetchedDate.map { ageText(since: $0) } ?? "earlier"
             Text((cardsSayAge ? "Showing the last reading. " : "Last reading, from \(age). ") + (account.statusMessage ?? ""))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-        } else if account.session == nil && account.weekly == nil {
+        }
+        if account.needsSignIn {
+            // Whatever the cards show, a dead login gets its button (code review of #85).
             HStack(alignment: .center, spacing: 10) {
-                Text(account.statusMessage ?? "No usage available yet.")
+                Text(account.statusMessage ?? "")
                     .font(.system(size: 12)).foregroundColor(Palette.orange)
                     .fixedSize(horizontal: false, vertical: true)
-                if account.needsSignIn {
-                    Spacer(minLength: 0)
-                    Button("Sign In…") { signIn(account) }
-                        .controlSize(.small)
-                        .help("Sign \(account.email ?? account.displayName) in again, in a private window")
-                }
+                Spacer(minLength: 0)
+                Button("Sign In…") { signIn(account) }
+                    .controlSize(.small)
+                    .help("Sign \(account.email ?? account.displayName) in again, in a private window")
             }
+        } else if !account.carriedOver && account.session == nil && account.weekly == nil {
+            Text(account.statusMessage ?? "No usage available yet.")
+                .font(.system(size: 12)).foregroundColor(Palette.orange)
         }
     }
 }

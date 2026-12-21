@@ -1241,6 +1241,10 @@ enum Debug {
               SignInText.code(from: URL(string: "https://platform.claude.com/oauth/code/callback?code=AbC-1&state=xyz")!) == "AbC-1#xyz")
         check("Claude Code's own callback is left to it",
               SignInText.code(from: URL(string: "http://localhost:54545/callback?code=a&state=b")!) == nil)
+        check("the authorize link itself has no code",
+              SignInText.code(from: URL(string: "https://claude.ai/oauth/authorize?code=true&client_id=x&state=abc")!) == nil)
+        check("Google's callback isn't taken for Claude Code's code",
+              SignInText.code(from: URL(string: "https://claude.ai/login/google/callback?code=g&state=s")!) == nil)
         check("an address without a code has none", SignInText.code(from: URL(string: "https://claude.ai/login?state=b")!) == nil)
         check("cswap 1.7.0 can sign in", SignInText.version("cswap 1.7.0").map(SignInText.isNewEnough) == true)
         check("cswap 1.6 can sign in", SignInText.version("cswap 1.6").map(SignInText.isNewEnough) == true)

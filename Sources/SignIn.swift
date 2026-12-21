@@ -42,11 +42,15 @@ enum SignInText {
         return nil
     }
 
-    /// The code Claude Code asks for, from the address the sign-in page ends on: the page
-    /// shows it as `code#state`. Not from a `localhost` address: Claude Code takes that one by
-    /// itself.
+    /// The code Claude Code asks for, from the page the sign-in ends on (its address ends in
+    /// `/oauth/code/callback`, on Anthropic's own site), which shows it as `code#state`. No other
+    /// address counts: the authorize link itself has `code=true` and a `state`, and Google's
+    /// callback carries Google's code (code review of #85). A `localhost` callback is Claude
+    /// Code's own, which it takes by itself.
     static func code(from url: URL) -> String? {
-        guard let host = url.host?.lowercased(), host != "localhost", host != "127.0.0.1",
+        guard url.scheme == "https", let host = url.host?.lowercased(),
+              ["claude.ai", "claude.com", "anthropic.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }),
+              url.path.hasSuffix("/oauth/code/callback"),
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty,
               let state = items.first(where: { $0.name == "state" })?.value, !state.isEmpty
@@ -137,17 +141,31 @@ final class SignInSession {
     func send(code: String) {
         guard !codeSent, process.isRunning else { return }
         codeSent = true
-        input.fileHandleForWriting.write(Data((code + "\n").utf8))
-        signInLog.info("Sign-in code passed to cswap")
+        // cswap may have exited a moment ago: a write to its closed pipe must fail quietly,
+        // not raise SIGPIPE and end the app (code review of #85).
+        let handle = input.fileHandleForWriting
+        _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
+        do {
+            try handle.write(contentsOf: Data((code + "\n").utf8))
+            signInLog.info("Sign-in code passed to cswap")
+        } catch {
+            signInLog.error("Couldn't pass the sign-in code to cswap: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Ctrl-C, as in a terminal: cswap stops Claude Code's sign-in and removes its scratch
-    /// profile. If it hasn't gone in 5 seconds, it's ended.
+    /// profile. If it hasn't gone in 5 seconds, it's ended, and Claude Code's sign-in under it
+    /// too, so nothing is left running; the next sign-in clears the scratch profile.
     func cancel() {
         guard process.isRunning else { return }
-        kill(process.processIdentifier, SIGINT)
+        let pid = process.processIdentifier
+        kill(pid, SIGINT)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [process] in
-            if process.isRunning { process.terminate() }
+            guard process.isRunning else { return }
+            let children = CLI.run("/usr/bin/pgrep", ["-P", String(pid)], mergeStderr: false, timeout: 10).text
+            for child in children.split(separator: "\n").compactMap({ Int32($0) }) { kill(child, SIGTERM) }
+            process.terminate()
+            signInLog.error("Sign-in didn't stop on Ctrl-C; ended it")
         }
     }
 
@@ -187,7 +205,9 @@ final class SignInSession {
 /// The sign-in page, in a window of its own, on storage that's thrown away when it closes.
 @MainActor
 final class SignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-    private static var open: [Int: SignInWindow] = [:]
+    /// cswap runs one sign-in at a time, so the app shows one window at a time (code review
+    /// of #85).
+    private static var current: SignInWindow?
 
     private let account: Account
     private let window: NSWindow
@@ -201,13 +221,16 @@ final class SignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
     private var done = false
 
     static func show(for account: Account) {
-        if let existing = open[account.number] {
+        if let existing = current {
             NSApp.activate()
             existing.window.makeKeyAndOrderFront(nil)
+            if existing.account.number != account.number {
+                existing.say("Finish or close this sign-in for \(existing.who) first: one account signs in at a time.", problem: true)
+            }
             return
         }
         let sheet = SignInWindow(account: account)
-        open[account.number] = sheet
+        current = sheet
         NSApp.activate()
         sheet.window.makeKeyAndOrderFront(nil)
         sheet.begin()
@@ -429,6 +452,6 @@ final class SignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindow
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
-        Self.open[account.number] = nil
+        if Self.current === self { Self.current = nil }
     }
 }
