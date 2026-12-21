@@ -1,6 +1,6 @@
 # Phase 2: Numbers you can trust
 
-**Milestone:** Phase 2: Numbers you can trust · **Status:** Later
+**Milestone:** Phase 2: Numbers you can trust · **Status:** Now
 
 **Goal:** what the menu bar and the dropdown say is what Claude says, and the colours and the
 forecast tell you something true about your usage.
@@ -33,6 +33,11 @@ forecast tell you something true about your usage.
   an even pace") whenever the forecast is that straight line: before the app remembers enough
   readings to know the recent pace (#30: 6 hours to a day for a week, 15 minutes to an hour for
   a session), or in a window younger than that.
+- #84 **Sign in again from the app, with one button**: "needs to sign in again" told you to
+  run `claude` in Terminal and `/login`, which also replaced the login every running session
+  uses. A Sign In… button now opens a private sign-in window in the app that runs
+  `cswap login` (claude-swap 1.6 or later), which leaves a working login in use alone, and
+  passes the page's code to cswap by itself.
 - #48 **Keep the tooling and the plan in order**, a standing item: product-kit's tools kept
   current (each update is a step of it), local CI, and the board and these pages saying the
   same, which the plan itself (#35) started on 13 Nov.

@@ -46,10 +46,13 @@ final class StatusController: NSObject, NSPopoverDelegate {
         button.action = #selector(clicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        let panel = PanelView(store: Store.shared) { [weak self] in
+        let panel = PanelView(store: Store.shared, openSettings: { [weak self] in
             self?.closePopover()
             SettingsWindow.show()
-        }
+        }, signIn: { [weak self] account in
+            self?.closePopover()
+            SignInWindow.show(for: account)
+        })
         let hosting = NSHostingController(rootView: panel)
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
@@ -573,8 +576,9 @@ enum Debug {
         case "--snapshot-panel" where args.count == 3: return snapshotPanel(json: args[1], dir: args[2])
         case "--selftest" where args.count == 2: return selftest(json: args[1])
         case "--console-check" where args.count == 1: return consoleCheck()
+        case "--sign-in-check" where args.count == 2: return signInCheck(number: Int(args[1]) ?? 0)
         default:
-            print("usage: --snapshot-settings <list.json> <dir> | --snapshot-titles <list.json> <dir> | --snapshot-panel <list.json> <dir> | --selftest <list.json> | --console-check")
+            print("usage: --snapshot-settings <list.json> <dir> | --snapshot-titles <list.json> <dir> | --snapshot-panel <list.json> <dir> | --selftest <list.json> | --console-check | --sign-in-check <account number>")
             return 2
         }
     }
@@ -764,6 +768,62 @@ enum Debug {
             print("FAIL  no answer in \(Int(Credits.timeout + 5)) s")
         }
         return 1
+    }
+
+    /// Signing an account in again, headless, as far as claude.ai's own page (#84): starts
+    /// `cswap login <n>`, loads the link it prints in a web view with throwaway storage, then
+    /// cancels. Nothing may change: the accounts read the same, cswap's scratch profile is gone.
+    private static func signInCheck(number: Int) -> Int32 {
+        var failures = 0
+        func check(_ name: String, _ ok: Bool) {
+            print((ok ? "ok    " : "FAIL  ") + name)
+            if !ok { failures += 1 }
+        }
+        func accounts() -> String {
+            let out = CLI.run(CLI.cswap, ["list", "--json"], mergeStderr: false).out
+            let list = try? JSONDecoder().decode(ListOutput.self, from: out)
+            return (list?.accounts ?? []).map { "\($0.number) \($0.email ?? "") \($0.active == true) \($0.usageStatus ?? "")" }.joined(separator: "; ")
+        }
+        let before = accounts()
+        let scratch = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude-swap-backup/signin")
+        var link: URL?
+        var outcome: SignInSession.Outcome?
+        let session = SignInSession(number: number, onLink: { link = $0 }, onExit: { outcome = $0 })
+        session.start()
+        var deadline = Date().addingTimeInterval(60)
+        while link == nil && outcome == nil && Date() < deadline { spin(0.2) }
+        check("cswap prints a sign-in link on claude.ai", link?.host?.hasSuffix("claude.ai") == true || link?.host?.hasSuffix("claude.com") == true)
+        check("cswap is waiting for the code", session.isRunning)
+
+        final class Loader: NSObject, WKNavigationDelegate {
+            var finished = false
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished = true }
+            func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finished = true }
+            func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finished = true }
+        }
+        if let link {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            config.applicationNameForUserAgent = ConsoleSignInWindow.userAgentSuffix
+            let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+            let loader = Loader()
+            web.navigationDelegate = loader
+            web.load(URLRequest(url: link))
+            deadline = Date().addingTimeInterval(30)
+            while !loader.finished && Date() < deadline { spin(0.2) }
+            let host = web.url?.host ?? "nothing"
+            check("the link opens a claude.ai page (\(host))", host.hasSuffix("claude.ai") || host.hasSuffix("claude.com"))
+            check("a private web view isn't signed in, so no code comes back", web.url.flatMap(SignInText.code) == nil)
+        }
+
+        session.cancel()
+        deadline = Date().addingTimeInterval(15)
+        while outcome == nil && Date() < deadline { spin(0.2) }
+        check("closing the window cancels the sign-in", outcome == .cancelled)
+        check("cswap removed its scratch profile", !FileManager.default.fileExists(atPath: scratch.path))
+        check("the accounts are as they were", accounts() == before)
+        print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+        return failures == 0 ? 0 : 1
     }
 
     /// WCAG contrast between two colours, 1...21: 4.5 is the least for readable text.
@@ -1171,6 +1231,25 @@ enum Debug {
         // Secrets
         let masked = CLI.Result(ok: false, out: Data("bad token sk-ant-oat01-abc_DEF-123 rejected".utf8)).text
         check("tokens are masked in messages", !masked.contains("abc_DEF") && masked.contains("[token]"))
+
+        // Signing in again (#84)
+        let printed = "If the browser didn't open, visit:\n\u{1B}]8;;https://claude.ai/oauth/authorize?code=true&state=abc\u{07}https://claude.ai/oauth/authorize?code=true&state=abc\u{1B}]8;;\u{07}\nPaste code here if prompted > "
+        check("the sign-in link is read from cswap's output",
+              SignInText.link(in: printed)?.absoluteString == "https://claude.ai/oauth/authorize?code=true&state=abc")
+        check("a link elsewhere isn't taken for the sign-in", SignInText.link(in: "see https://example.com/x then") == nil)
+        check("the page's code is passed as code#state",
+              SignInText.code(from: URL(string: "https://platform.claude.com/oauth/code/callback?code=AbC-1&state=xyz")!) == "AbC-1#xyz")
+        check("Claude Code's own callback is left to it",
+              SignInText.code(from: URL(string: "http://localhost:54545/callback?code=a&state=b")!) == nil)
+        check("an address without a code has none", SignInText.code(from: URL(string: "https://claude.ai/login?state=b")!) == nil)
+        check("cswap 1.7.0 can sign in", SignInText.version("cswap 1.7.0").map(SignInText.isNewEnough) == true)
+        check("cswap 1.6 can sign in", SignInText.version("cswap 1.6").map(SignInText.isNewEnough) == true)
+        check("cswap 0.29.0 is too old to sign in", SignInText.version("cswap 0.29.0").map(SignInText.isNewEnough) == false)
+        check("cswap 1.5.9 is too old to sign in", SignInText.version("1.5.9").map(SignInText.isNewEnough) == false)
+        check("cswap's reason is shown, not its link",
+              SignInText.reason("Open the link https://claude.ai/x\nError: You signed in as a@b.c, but Account 2 is d@e.f. Nothing was changed.")
+                == "You signed in as a@b.c, but Account 2 is d@e.f. Nothing was changed.")
+        check("a dead login asks to sign in", (try? JSONDecoder().decode(Account.self, from: Data(#"{"number":2,"usageStatus":"relogin_required"}"#.utf8)))?.needsSignIn == true)
 
         // CLI plumbing
         check("cswap found", CLI.cswap != nil)

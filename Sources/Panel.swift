@@ -362,6 +362,8 @@ struct PanelView: View {
     @ObservedObject private var picker = AccountPickerState.shared
     @ObservedObject private var credits = CreditsMonitor.shared
     var openSettings: () -> Void = {}
+    /// Sign In…, for an account whose login only signing in again fixes (#84).
+    var signIn: (Account) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -430,8 +432,17 @@ struct PanelView: View {
             Text((cardsSayAge ? "Showing the last reading. " : "Last reading, from \(age). ") + (account.statusMessage ?? ""))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
         } else if account.session == nil && account.weekly == nil {
-            Text(account.statusMessage ?? "No usage available yet.")
-                .font(.system(size: 12)).foregroundColor(Palette.orange)
+            HStack(alignment: .center, spacing: 10) {
+                Text(account.statusMessage ?? "No usage available yet.")
+                    .font(.system(size: 12)).foregroundColor(Palette.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                if account.needsSignIn {
+                    Spacer(minLength: 0)
+                    Button("Sign In…") { signIn(account) }
+                        .controlSize(.small)
+                        .help("Sign \(account.email ?? account.displayName) in again, in a private window")
+                }
+            }
         }
     }
 }
