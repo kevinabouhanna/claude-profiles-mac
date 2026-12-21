@@ -1,6 +1,6 @@
 # Phase 2: Numbers you can trust
 
-**Milestone:** Phase 2: Numbers you can trust · **Status:** Now
+**Milestone:** Phase 2: Numbers you can trust · **Status:** Later
 
 **Goal:** what the menu bar and the dropdown say is what Claude says, and the colours and the
 forecast tell you something true about your usage.
@@ -37,7 +37,10 @@ forecast tell you something true about your usage.
   run `claude` in Terminal and `/login`, which also replaced the login every running session
   uses. A Sign In… button now opens a private sign-in window in the app that runs
   `cswap login` (claude-swap 1.6 or later), which leaves a working login in use alone, and
-  passes the page's code to cswap by itself.
+  passes the page's code to cswap by itself. Updating claude-swap to 1.7.0 for it brought
+  Personal back on its own.
+- #86 **Kevin signs Work in again with the new button**: the last point of #84, which only
+  Kevin can do (`needs-you`).
 - #48 **Keep the tooling and the plan in order**, a standing item: product-kit's tools kept
   current (each update is a step of it), local CI, and the board and these pages saying the
   same, which the plan itself (#35) started on 13 Nov.
